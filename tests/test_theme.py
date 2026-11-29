@@ -99,7 +99,8 @@ class TestPalette(unittest.TestCase):
             self.skipTest("No display available for Tkinter")
 
         try:
-            with patch("gc_chatsync.gui.ChatSyncGUI.refresh_status_async"):
+            with patch("gc_chatsync.gui.SyncRunner"), \
+                 patch("gc_chatsync.gui.ChatSyncGUI.refresh_status_async"):
                 gui = ChatSyncGUI(root, palette=theme.DARK_PALETTE)
                 self.assertEqual(gui.palette.name, theme.DARK)
                 gui._set_progress(65, "Testing progress bar...")
