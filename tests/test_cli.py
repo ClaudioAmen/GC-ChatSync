@@ -25,12 +25,20 @@ class TestCLI(unittest.TestCase):
         self.patch_cfg_dir.start()
 
     def tearDown(self):
+        import logging
+        root_logger = logging.getLogger()
+        for h in list(root_logger.handlers):
+            try:
+                h.close()
+            except Exception:
+                pass
+            root_logger.removeHandler(h)
         self.patch_cfg_dir.stop()
         self.patch_log.stop()
         gc.collect()
         try:
             self.temp_dir.cleanup()
-        except PermissionError:
+        except OSError:
             time.sleep(0.1)
             gc.collect()
             try:
