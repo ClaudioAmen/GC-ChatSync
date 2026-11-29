@@ -211,9 +211,11 @@ class TestSyncRunner(unittest.TestCase):
         self.assertEqual(status.active_device, "windows-desktop")
         self.assertEqual(status.active_since_utc, "2026-10-28T18:30:00Z")
 
+    @patch("gc_chatsync.runner.was_update_installer_recently_triggered", return_value=False)
+    @patch("gc_chatsync.runner.is_antigravity_updater_running", return_value=False)
     @patch("gc_chatsync.runner.is_antigravity_process_running", return_value=False)
     @patch("subprocess.Popen")
-    def test_launch_app_calls_on_launched(self, mock_popen, mock_running):
+    def test_launch_app_calls_on_launched(self, mock_popen, mock_running, mock_updater, mock_triggered):
         mock_proc = mock_popen.return_value
         mock_proc.wait.return_value = 0
         mock_proc.returncode = 0
@@ -380,9 +382,11 @@ class TestSyncRunner(unittest.TestCase):
         self.assertEqual(called_path_runner.resolve(), (conv_dir / "conv_a.db").resolve())
         self.assertEqual(called_ts_runner, 0.0)
 
+    @patch("gc_chatsync.runner.was_update_installer_recently_triggered", return_value=False)
+    @patch("gc_chatsync.runner.is_antigravity_updater_running", return_value=False)
     @patch("gc_chatsync.runner.is_antigravity_process_running", return_value=False)
     @patch("subprocess.Popen")
-    def test_launch_app_joins_heartbeat_thread_on_exit(self, mock_popen, mock_running):
+    def test_launch_app_joins_heartbeat_thread_on_exit(self, mock_popen, mock_running, mock_updater, mock_triggered):
         mock_proc = mock_popen.return_value
         mock_proc.wait.return_value = 0
         mock_proc.returncode = 0
@@ -403,9 +407,11 @@ class TestSyncRunner(unittest.TestCase):
             mock_th.start.assert_called_once()
             mock_th.join.assert_called_once_with(timeout=5.0)
 
+    @patch("gc_chatsync.runner.was_update_installer_recently_triggered", return_value=False)
+    @patch("gc_chatsync.runner.is_antigravity_updater_running", return_value=False)
     @patch("gc_chatsync.runner.is_antigravity_process_running", return_value=False)
     @patch("subprocess.Popen")
-    def test_launch_app_offline_does_not_start_heartbeat(self, mock_popen, mock_running):
+    def test_launch_app_offline_does_not_start_heartbeat(self, mock_popen, mock_running, mock_updater, mock_triggered):
         mock_proc = mock_popen.return_value
         mock_proc.wait.return_value = 0
         mock_proc.returncode = 0
