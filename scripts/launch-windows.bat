@@ -36,7 +36,12 @@ if %ERRORLEVEL% EQU 0 (
     set SCRIPT_DIR=%~dp0..
     set PYTHONPATH=%SCRIPT_DIR%\src;%PYTHONPATH%
     if "%ACTION%"=="gui" (
-        start "" py -m gc_chatsync.cli gui
+        where pyw >nul 2>&1
+        if %ERRORLEVEL% EQU 0 (
+            start "" pyw -m gc_chatsync.cli gui
+        ) else (
+            start "" py -m gc_chatsync.cli gui
+        )
     ) else (
         py -m gc_chatsync.cli %*
     )

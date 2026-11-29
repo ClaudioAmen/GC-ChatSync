@@ -6,6 +6,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -44,6 +45,8 @@ from gc_chatsync.merger import (
     snapshot_db,
 )
 from gc_chatsync.project_mapper import (
+    is_sidecar_project,
+    project_has_existing_local_folders,
     translate_project_json,
     translate_workspace_uris_string,
 )
@@ -67,7 +70,7 @@ def is_antigravity_process_running() -> bool:
             )
             is_running = "antigravity.exe" in out.lower()
             if is_running:
-                logger.info("Detected running Antigravity process on Windows")
+                logger.debug("Detected running Antigravity process on Windows")
             return is_running
         except Exception:
             return False
@@ -76,7 +79,7 @@ def is_antigravity_process_running() -> bool:
         try:
             res = subprocess.run(["pgrep", "-x", "Antigravity"], stdout=subprocess.DEVNULL, timeout=5)
             if res.returncode == 0:
-                logger.info("Detected running Antigravity process on macOS")
+                logger.debug("Detected running Antigravity process on macOS")
                 return True
         except Exception:
             pass
@@ -119,10 +122,72 @@ def is_antigravity_process_running() -> bool:
                     is_match = True
 
                 if is_match:
-                    logger.info("Detected running Antigravity process (PID %d: %s)", pid, parts[0])
+                    logger.debug("Detected running Antigravity process (PID %d: %s)", pid, parts[0])
                     return True
             except (OSError, PermissionError):
                 continue
+    return False
+
+
+def is_antigravity_updater_running() -> bool:
+    """Check if an Antigravity auto-updater / installer process is running (Windows)."""
+    if sys.platform != "win32":
+        return False
+    updater_images = ("Antigravity-x64.exe", "Antigravity-arm64.exe", "AntigravitySetup.exe")
+    try:
+        kwargs = {}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        out = subprocess.check_output(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            text=True,
+            timeout=5,
+            **kwargs,
+        ).lower()
+        for img in updater_images:
+            if f'"{img.lower()}"' in out:
+                logger.debug("Detected running Antigravity updater: %s", img)
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def was_update_installer_recently_triggered(window_seconds: float = 20.0) -> bool:
+    """Detect whether Antigravity's main.log recently recorded an auto-update restart."""
+    log_candidates: list[Path] = []
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            log_candidates.append(Path(appdata) / "Antigravity" / "logs" / "main.log")
+    else:
+        try:
+            log_candidates.append(Path.home() / ".config" / "Antigravity" / "logs" / "main.log")
+        except RuntimeError:
+            pass
+
+    now = time.time()
+    markers = (
+        "Update installer has already been triggered",
+        "Install on explicit quitAndInstall",
+        "quitAndInstall",
+    )
+    for log_path in log_candidates:
+        try:
+            if not log_path.is_file():
+                continue
+            stat = log_path.stat()
+            if (now - stat.st_mtime) > window_seconds:
+                continue
+            with open(log_path, "rb") as f:
+                if stat.st_size > 4096:
+                    f.seek(stat.st_size - 4096)
+                tail = f.read().decode("utf-8", errors="ignore")
+            if any(m in tail for m in markers):
+                logger.info("Detected recent Antigravity auto-update trigger in main.log.")
+                return True
+        except Exception:
+            continue
     return False
 
 
@@ -249,10 +314,12 @@ class SyncRunner:
                     "Verifying schema compatibility before merge..."
                 )
 
-            report(30, "Downloading conversations, brain artifacts, and projects...")
-            logger.info("Pulling conversations and brain artifacts from Google Drive...")
+            report(30, "Downloading conversations, brain artifacts, chat titles, and projects...")
+            logger.info("Pulling conversations, brain artifacts, and chat titles from Google Drive...")
             conv_dir = self.data_dir / "conversations"
             brain_dir = self.data_dir / "brain"
+            annotations_dir = self.data_dir / "annotations"
+            chapter_titles_dir = self.data_dir / "chapter_titles"
 
             current_os = get_system_name()
 
@@ -268,7 +335,7 @@ class SyncRunner:
                     report(60, f"[Brain] {sub_msg}")
 
                 t0_pull = time.perf_counter()
-                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
                     f_conv = executor.submit(
                         self.drive.pull_conversations,
                         conv_dir,
@@ -281,11 +348,15 @@ class SyncRunner:
                         on_brain_pull,
                         sync_full_brain=self.config.sync_full_brain,
                     )
+                    f_ann = executor.submit(self.drive.pull_annotations, annotations_dir)
+                    f_chap = executor.submit(self.drive.pull_chapter_titles, chapter_titles_dir)
                     f_proj = executor.submit(self.drive.pull_projects, remote_projects_staging)
                     f_sum = executor.submit(self.drive.pull_summaries, remote_db_staging)
 
                     f_conv.result()
                     f_brain.result()
+                    f_ann.result()
+                    f_chap.result()
                     f_proj.result()
                     has_remote_db = f_sum.result()
                 t_pull = time.perf_counter() - t0_pull
@@ -301,11 +372,22 @@ class SyncRunner:
                                 continue
                             with open(proj_file, "r", encoding="utf-8") as f:
                                 raw_data = json.load(f)
+                            if is_sidecar_project(raw_data):
+                                logger.info(
+                                    f"Skipping virtual/sidecar project from cloud: {raw_data.get('name', proj_file.name)}"
+                                )
+                                continue
                             translated_data = translate_project_json(
                                 raw_data,
                                 target_os=current_os,
                                 custom_mappings=self.config.workspace_path_mappings,
                             )
+                            if not project_has_existing_local_folders(translated_data):
+                                logger.info(
+                                    f"Skipping remote project '{translated_data.get('name', proj_file.name)}' "
+                                    "(no matching local folder exists on this machine)."
+                                )
+                                continue
                             with open(target_file, "w", encoding="utf-8") as f:
                                 json.dump(translated_data, f, indent=2)
                             logger.debug(f"Translated and saved project definition: {target_file.name}")
@@ -381,15 +463,16 @@ class SyncRunner:
 
         with ProcessLock():
             push_perf_start = time.perf_counter()
+
+            # Fail-fast: verify locally that Antigravity is not still running BEFORE network calls
+            if not force and is_antigravity_process_running():
+                logger.warning("Antigravity process is still running. Postponing push to protect database integrity.")
+                return False
+
             report(10, "Verifying Google Drive connection...")
             logger.info("Connecting to Google Drive for push...")
             if not self.drive.test_connection():
                 logger.warning("Google Drive is unreachable. Push postponed.")
-                return False
-
-            # Verify that Antigravity is not still running
-            if not force and is_antigravity_process_running():
-                logger.warning("Antigravity process is still running. Postponing push to protect database integrity.")
                 return False
 
             existing_manifest = None
@@ -438,8 +521,28 @@ class SyncRunner:
                                     return False
                                 modified_convs += 1
 
-                    report(50, "Uploading conversations, brain artifacts, and projects...")
+                    report(50, "Uploading conversations, brain artifacts, chat titles, and projects...")
                     brain_dir = self.data_dir / "brain"
+                    annotations_dir = self.data_dir / "annotations"
+                    chapter_titles_dir = self.data_dir / "chapter_titles"
+
+                    # Stage non-sidecar project definitions so virtual sidecars (e.g. swarm/swarm_board) are never uploaded
+                    staged_projects_dir = tmp_path / "projects"
+                    staged_projects_count = 0
+                    if self.projects_dir.is_dir():
+                        staged_projects_dir.mkdir(parents=True, exist_ok=True)
+                        for proj_file in self.projects_dir.glob("*.json"):
+                            try:
+                                with open(proj_file, "r", encoding="utf-8") as f:
+                                    pdata = json.load(f)
+                                if is_sidecar_project(pdata):
+                                    logger.debug(f"Excluding virtual/sidecar project from push: {proj_file.name}")
+                                    continue
+                            except Exception:
+                                pass
+                            shutil.copy2(proj_file, staged_projects_dir / proj_file.name)
+                            staged_projects_count += 1
+
                     logger.info(
                         "Uploading changes concurrently (modified conversations: %d)...",
                         modified_convs,
@@ -451,7 +554,7 @@ class SyncRunner:
                     def on_brain_push(sub_msg: str):
                         report(75, f"[Upload Brain] {sub_msg}")
 
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
                         futures = []
                         if staged_conv_dir.is_dir() and modified_convs > 0:
                             futures.append(
@@ -471,8 +574,12 @@ class SyncRunner:
                                     sync_full_brain=self.config.sync_full_brain,
                                 )
                             )
-                        if self.projects_dir.is_dir():
-                            futures.append(executor.submit(self.drive.push_projects, self.projects_dir))
+                        if annotations_dir.is_dir():
+                            futures.append(executor.submit(self.drive.push_annotations, annotations_dir))
+                        if chapter_titles_dir.is_dir():
+                            futures.append(executor.submit(self.drive.push_chapter_titles, chapter_titles_dir))
+                        if staged_projects_count > 0:
+                            futures.append(executor.submit(self.drive.push_projects, staged_projects_dir))
 
                         for fut in concurrent.futures.as_completed(futures):
                             fut.result()
@@ -565,6 +672,68 @@ class SyncRunner:
             logger.debug(f"Witness heartbeat error: {hb_err}")
             return False
 
+    def _wait_for_app_exit(
+        self,
+        poll_interval: float = 0.5,
+        update_grace_seconds: float = 15.0,
+        db_wait_timeout: float = 30.0,
+    ) -> None:
+        """Wait until all Antigravity processes, auto-updaters, and DB locks have cleared.
+
+        If an auto-updater (e.g. NSIS installer on Windows or Electron quitAndInstall)
+        restarts Antigravity after the initial process exits, keep monitoring until the
+        restarted Antigravity session also closes completely.
+        """
+        update_detected = False
+        update_idle_since: Optional[float] = None
+        db_wait_start: Optional[float] = None
+
+        while True:
+            app_alive = is_antigravity_process_running()
+            updater_alive = is_antigravity_updater_running()
+
+            if updater_alive:
+                if not update_detected:
+                    logger.info("Antigravity auto-updater detected; waiting for update and relaunch...")
+                    update_detected = True
+                update_idle_since = None
+                db_wait_start = None
+                time.sleep(poll_interval)
+                continue
+
+            if app_alive:
+                if update_detected:
+                    logger.info("Antigravity restarted after update; continuing session monitoring.")
+                    update_detected = False
+                update_idle_since = None
+                db_wait_start = None
+                time.sleep(poll_interval)
+                continue
+
+            # Neither Antigravity nor updater is currently running
+            if not update_detected and was_update_installer_recently_triggered():
+                update_detected = True
+                update_idle_since = time.monotonic()
+
+            if update_detected:
+                if update_idle_since is None:
+                    update_idle_since = time.monotonic()
+                if (time.monotonic() - update_idle_since) < update_grace_seconds:
+                    time.sleep(poll_interval)
+                    continue
+                logger.info("Auto-updater grace window elapsed with no relaunch; proceeding to push.")
+                update_detected = False
+
+            if are_all_dbs_accessible(self.data_dir, timeout=0.5):
+                return
+
+            if db_wait_start is None:
+                db_wait_start = time.monotonic()
+            if (time.monotonic() - db_wait_start) >= db_wait_timeout:
+                logger.warning("Timed out waiting for SQLite database locks to release after Antigravity exit.")
+                return
+            time.sleep(poll_interval)
+
     def launch_app(
         self,
         extra_args: Optional[list[str]] = None,
@@ -628,11 +797,8 @@ class SyncRunner:
                 hb_thread.start()
             proc.wait()
 
-            # Wait for all child and helper Antigravity processes to exit
-            for _ in range(16):
-                if not is_antigravity_process_running() and are_all_dbs_accessible(self.data_dir, timeout=0.5):
-                    break
-                time.sleep(0.5)
+            # Wait for all child processes, potential auto-updater relaunches, and DB locks
+            self._wait_for_app_exit()
 
             logger.info("Antigravity closed gracefully.")
             return proc.returncode

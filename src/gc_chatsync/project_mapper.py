@@ -172,6 +172,57 @@ def translate_file_uri(
     return uri
 
 
+def is_sidecar_project(project_data: Dict[str, Any]) -> bool:
+    """Return True if project_data represents a virtual/internal Antigravity sidecar project.
+
+    Sidecar projects (e.g. ``swarm/swarm_board``) have a ``sidecar`` block and no
+    filesystem ``folderUri`` resources; syncing them across machines injects phantom
+    workspace entries that do not exist on disk.
+    """
+    if not isinstance(project_data, dict):
+        return False
+    if "sidecar" in project_data and isinstance(project_data.get("sidecar"), dict):
+        resources = (project_data.get("projectResources") or {}).get("resources")
+        if not resources:
+            return True
+    return False
+
+
+def project_has_existing_local_folders(project_data: Dict[str, Any]) -> bool:
+    """Return True if project_data has no folderUri constraints OR at least one folderUri exists locally.
+
+    Returns False when a project explicitly declares filesystem ``folderUri`` entries
+    and NONE of them exist on the current machine.
+    """
+    if not isinstance(project_data, dict):
+        return False
+    project_resources = project_data.get("projectResources")
+    if not isinstance(project_resources, dict):
+        return True
+    resources = project_resources.get("resources")
+    if not isinstance(resources, list):
+        return True
+
+    folder_uris = [
+        res["folderUri"]
+        for res in resources
+        if isinstance(res, dict) and isinstance(res.get("folderUri"), str) and res["folderUri"].strip()
+    ]
+    if not folder_uris:
+        return True
+
+    for uri in folder_uris:
+        if not uri.startswith("file://"):
+            continue
+        local_path_str = extract_path_from_file_uri(uri)
+        try:
+            if Path(local_path_str).exists():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def translate_project_json(
     project_data: Dict[str, Any],
     target_os: str,

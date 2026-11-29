@@ -27,13 +27,17 @@ from gc_chatsync.runner import SyncRunner
 logger = logging.getLogger("gc_chatsync.cli")
 
 def setup_logging(verbose: bool = False) -> None:
-    """Configure console logging and rotating file logging."""
+    """Configure console logging and rotating file logging.
+
+    By default, both console and sync.log capture INFO and above to keep logs
+    compact and easy to inspect. Pass verbose=True (-v) to capture DEBUG logs.
+    """
     level = logging.DEBUG if verbose else logging.INFO
     format_str = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
     datefmt = "%Y-%m-%d %H:%M:%S"
 
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.DEBUG)  # capture all to file, filter for console
+    root_logger.setLevel(level)
 
     # Close and clear existing handlers
     for h in list(root_logger.handlers):
@@ -50,16 +54,16 @@ def setup_logging(verbose: bool = False) -> None:
     c_handler.setFormatter(logging.Formatter(c_format, datefmt="%H:%M:%S"))
     root_logger.addHandler(c_handler)
 
-    # 2. File handler (persistent across sessions, 5MB limit with 3 backups)
+    # 2. File handler (compact 512 KB rotation with 2 backups)
     log_file = get_log_file_path()
     try:
         f_handler = RotatingFileHandler(
             log_file,
-            maxBytes=5 * 1024 * 1024,
-            backupCount=3,
+            maxBytes=512 * 1024,
+            backupCount=2,
             encoding="utf-8",
         )
-        f_handler.setLevel(logging.DEBUG)
+        f_handler.setLevel(level)
         f_handler.setFormatter(logging.Formatter(format_str, datefmt=datefmt))
         root_logger.addHandler(f_handler)
     except Exception as e:

@@ -6,7 +6,9 @@ from pathlib import Path
 
 from gc_chatsync.project_mapper import (
     extract_path_from_file_uri,
+    is_sidecar_project,
     path_to_file_uri,
+    project_has_existing_local_folders,
     translate_file_uri,
     translate_project_json,
     translate_workspace_uris_string,
@@ -124,6 +126,35 @@ class TestProjectMapper(unittest.TestCase):
             target_home=Path("C:/Users/Developer")
         )
         self.assertEqual(translated, '["file:///C:/Users/Developer/Documents/projects"]')
+
+    def test_is_sidecar_project_filters_virtual_sidecars(self):
+        sidecar_proj = {
+            "id": "915190f9-ec0b-439a-b273-604db2fcffce",
+            "name": "swarm/swarm_board",
+            "projectResources": {},
+            "sidecar": {"sidecarId": "swarm/swarm_board"},
+        }
+        normal_proj = {
+            "id": "4777bba5-4413-4c0f-b059-3321e1755397",
+            "name": "my-repo",
+            "projectResources": {"resources": [{"folderUri": "file:///home/user/my-repo"}]},
+        }
+        self.assertTrue(is_sidecar_project(sidecar_proj))
+        self.assertFalse(is_sidecar_project(normal_proj))
+
+    def test_project_has_existing_local_folders(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            existing_uri = Path(tmp).as_uri()
+            missing_uri = (Path(tmp) / "does-not-exist-xyz").as_uri()
+
+            proj_existing = {"projectResources": {"resources": [{"folderUri": existing_uri}]}}
+            proj_missing = {"projectResources": {"resources": [{"folderUri": missing_uri}]}}
+            proj_no_res = {"projectResources": {}}
+
+            self.assertTrue(project_has_existing_local_folders(proj_existing))
+            self.assertFalse(project_has_existing_local_folders(proj_missing))
+            self.assertTrue(project_has_existing_local_folders(proj_no_res))
 
 
 if __name__ == "__main__":

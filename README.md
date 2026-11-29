@@ -65,7 +65,7 @@ Standard desktop cloud sync tools (Google Drive for Desktop, OneDrive, Dropbox, 
 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project (e.g. `GC-ChatSync`).
 2. In **APIs & Services** $\rightarrow$ **Library**, search for **Google Drive API** and click **Enable**.
-3. In **OAuth consent screen**, choose **External**, enter an app name and your email, and save. Under **Audience / Test Users**, add your Google email.
+3. In **OAuth consent screen / Audience**, choose **External**, enter an app name and your email, and save. To prevent Google from expiring your OAuth refresh token every 7 days in *Testing* mode, click **Publish App** (stay unverified, 100% free — no billing or Google verification needed for personal use). If you keep it in *Testing*, add your Google email under **Test Users** and run `rclone config reconnect gdrive:` if the token expires.
 4. In **Credentials** $\rightarrow$ **Create Credentials** $\rightarrow$ **OAuth client ID**, choose Application type: **Desktop app**. Copy the **Client ID** and **Client Secret**.
 
 Configure your Google Drive remote named `gdrive` with rclone:

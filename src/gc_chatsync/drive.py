@@ -372,7 +372,12 @@ class DriveClient:
                         logger.debug(f"Could not update remote manifest backup: {bak_err}")
                 self._cached_manifest = manifest
                 self._cached_manifest_time = time.time()
-                logger.info(f"Updated remote manifest (last_device={manifest.last_device}, epoch={manifest.epoch})")
+                if update_backup:
+                    logger.info(f"Updated remote manifest (last_device={manifest.last_device}, epoch={manifest.epoch})")
+                else:
+                    logger.debug(
+                        f"Updated remote manifest witness/heartbeat (active_device={manifest.active_device}, epoch={manifest.epoch})"
+                    )
             finally:
                 try:
                     tmp_path.unlink()
@@ -489,4 +494,50 @@ class DriveClient:
             return
         remote_dir = f"{self.remote_base}/projects"
         args = ["copy", str(local_projects_dir), remote_dir, "--update", "--fast-list"] + RCLONE_PERF_FLAGS
+        self.run_cmd_streaming(args, progress_cb=progress_cb, timeout=180)
+
+    def pull_annotations(self, local_annotations_dir: Path, progress_cb: Optional[Callable[[str], None]] = None) -> None:
+        """Download chat title annotations (annotations/*.pbtxt) from Google Drive."""
+        local_annotations_dir.mkdir(parents=True, exist_ok=True)
+        remote_dir = f"{self.remote_base}/annotations"
+        args = ["copy", remote_dir, str(local_annotations_dir), "--update", "--fast-list"] + RCLONE_PERF_FLAGS
+        try:
+            self.run_cmd_streaming(args, progress_cb=progress_cb, timeout=180, log_errors=False)
+        except RcloneError as e:
+            if e.returncode in NOT_FOUND_CODES:
+                logger.debug(f"Remote annotations folder not found on Drive (clean remote): {e}")
+            else:
+                raise
+
+    def push_annotations(self, local_annotations_dir: Path, progress_cb: Optional[Callable[[str], None]] = None) -> None:
+        """Upload chat title annotations (annotations/*.pbtxt) to Google Drive."""
+        if not local_annotations_dir.is_dir():
+            return
+        remote_dir = f"{self.remote_base}/annotations"
+        args = ["copy", str(local_annotations_dir), remote_dir, "--update", "--fast-list"] + RCLONE_PERF_FLAGS
+        self.run_cmd_streaming(args, progress_cb=progress_cb, timeout=180)
+
+    def pull_chapter_titles(
+        self, local_chapter_titles_dir: Path, progress_cb: Optional[Callable[[str], None]] = None
+    ) -> None:
+        """Download chat chapter titles (chapter_titles/*.pb) from Google Drive."""
+        local_chapter_titles_dir.mkdir(parents=True, exist_ok=True)
+        remote_dir = f"{self.remote_base}/chapter_titles"
+        args = ["copy", remote_dir, str(local_chapter_titles_dir), "--update", "--fast-list"] + RCLONE_PERF_FLAGS
+        try:
+            self.run_cmd_streaming(args, progress_cb=progress_cb, timeout=180, log_errors=False)
+        except RcloneError as e:
+            if e.returncode in NOT_FOUND_CODES:
+                logger.debug(f"Remote chapter_titles folder not found on Drive (clean remote): {e}")
+            else:
+                raise
+
+    def push_chapter_titles(
+        self, local_chapter_titles_dir: Path, progress_cb: Optional[Callable[[str], None]] = None
+    ) -> None:
+        """Upload chat chapter titles (chapter_titles/*.pb) to Google Drive."""
+        if not local_chapter_titles_dir.is_dir():
+            return
+        remote_dir = f"{self.remote_base}/chapter_titles"
+        args = ["copy", str(local_chapter_titles_dir), remote_dir, "--update", "--fast-list"] + RCLONE_PERF_FLAGS
         self.run_cmd_streaming(args, progress_cb=progress_cb, timeout=180)

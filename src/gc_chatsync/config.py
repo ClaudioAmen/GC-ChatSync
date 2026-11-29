@@ -233,11 +233,11 @@ def get_antigravity_version(bin_path: Optional[str] = None) -> Optional[str]:
             try:
                 size = log_path.stat().st_size
                 with open(log_path, "rb") as f:
-                    if size > 30000:
-                        f.seek(size - 30000)
+                    if size > 262144:
+                        f.seek(size - 262144)
                     text = f.read().decode("utf-8", errors="ignore")
                 matches = re.findall(
-                    r"(?:Starting app \(v|Language server version:\s*)([0-9]+\.[0-9]+\.[0-9]+)",
+                    r"(?:Starting app \(v|Language server version:\s*|--override_ide_version[=\s]+|\[AutoUpdater\] Up to date \()([0-9]+\.[0-9]+\.[0-9]+)",
                     text,
                 )
                 if matches:
@@ -248,8 +248,10 @@ def get_antigravity_version(bin_path: Optional[str] = None) -> Optional[str]:
     target_bin = Path(bin_path) if bin_path else find_antigravity_executable()
     if target_bin:
         try:
+            # Skip Electron's own 'version' file (e.g. 44.5.1) when packaged with resources/app.asar
+            is_electron_layout = (target_bin.parent / "resources" / "app.asar").is_file()
             version_file = target_bin.parent / "version"
-            if version_file.is_file():
+            if not is_electron_layout and version_file.is_file():
                 ver = version_file.read_text(encoding="utf-8").strip()
                 if ver:
                     return ver

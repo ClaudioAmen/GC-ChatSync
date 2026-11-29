@@ -31,7 +31,7 @@ from gc_chatsync.config import (
 from gc_chatsync.drive import RcloneError
 from gc_chatsync.lock import clear_session_dirty, is_session_dirty, mark_session_dirty
 from gc_chatsync.merger import DatabaseMergeError
-from gc_chatsync.runner import SyncRunner, SyncStatus
+from gc_chatsync.runner import SyncRunner, SyncStatus, is_antigravity_process_running
 from gc_chatsync.theme import DARK, LIGHT, Palette, get_palette
 
 logger = logging.getLogger("gc_chatsync.gui")
@@ -756,6 +756,15 @@ class ChatSyncGUI:
         if self.is_running:
             return
 
+        if is_antigravity_process_running():
+            messagebox.showwarning(
+                "GC-ChatSync: Antigravity Already Running",
+                "Antigravity is already running on this computer.\n\n"
+                "Please close the existing Antigravity window before starting a new synced session "
+                "to prevent database lock conflicts.",
+            )
+            return
+
         self.is_running = True
         self._set_buttons_state(False)
         self._set_progress(5, "Checking cloud status and active sessions...")
@@ -876,6 +885,7 @@ class ChatSyncGUI:
                 # 4. RESTORE GUI TO SHOW PUSH PROGRESS
                 def show_push_status() -> None:
                     self.root.deiconify()
+                    self.root.lift()
                     self._set_progress(10, "Saving and uploading to Google Drive...")
 
                 self.root.after(0, show_push_status)

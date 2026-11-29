@@ -160,6 +160,23 @@ class TestCLI(unittest.TestCase):
         self.assertIsInstance(called_db_path, Path)
         self.assertEqual(called_db_path.name, "conversation_summaries.db")
 
+    def test_setup_logging_defaults_to_info_and_512kb_rotation(self):
+        import logging
+        from logging.handlers import RotatingFileHandler
+        from gc_chatsync.cli import setup_logging
+
+        setup_logging(verbose=False)
+        root = logging.getLogger()
+        self.assertEqual(root.level, logging.INFO)
+        file_handlers = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+        self.assertEqual(len(file_handlers), 1)
+        self.assertEqual(file_handlers[0].level, logging.INFO)
+        self.assertEqual(file_handlers[0].maxBytes, 512 * 1024)
+        self.assertEqual(file_handlers[0].backupCount, 2)
+
+        setup_logging(verbose=True)
+        self.assertEqual(root.level, logging.DEBUG)
+
 
 if __name__ == "__main__":
     unittest.main()

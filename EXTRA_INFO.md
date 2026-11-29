@@ -13,7 +13,9 @@ GC-ChatSync/
 ├── conversation_summaries.db  --> Unified conversation index merged via two-way SQL
 ├── conversations/             --> Individual chat session databases (<uuid>.db)
 ├── brain/                     --> Session logs, scratchpads, and generated artifacts
-└── projects/                  --> Cross-platform translated workspace configurations
+├── annotations/               --> Custom chat titles and view metadata (<uuid>.pbtxt)
+├── chapter_titles/            --> Chat chapter/section titles (<uuid>.pb)
+└── projects/                  --> Cross-platform translated workspace configurations (virtual sidecars filtered)
 ```
 
 ### Local Directory Locations
@@ -141,7 +143,7 @@ Run `gc-chatsync reconcile` (or `gc-chatsync doctor`) when you need to audit or 
 
 ## 📋 System Logs & Diagnostics
 
-Persistent logs are recorded with automatic 5MB rotation:
+Persistent logs are recorded with compact automatic 512 KB rotation (`INFO` level by default; use `-v` for `DEBUG`):
 - **Linux:** `~/.config/gc-chatsync/logs/sync.log` (and `reconcile.log`)
 - **Windows:** `%APPDATA%\gc-chatsync\logs\sync.log` (and `reconcile.log`)
 

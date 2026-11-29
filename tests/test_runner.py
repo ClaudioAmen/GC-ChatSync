@@ -487,6 +487,63 @@ class TestSyncRunner(unittest.TestCase):
             self.assertEqual(witness.epoch, 7)
             self.assertEqual(mock_put.call_args[1].get("update_backup"), False)
 
+    @patch("gc_chatsync.runner.is_antigravity_process_running", return_value=True)
+    @patch("gc_chatsync.drive.DriveClient.test_connection")
+    def test_push_fail_fast_skips_network_when_antigravity_running(self, mock_conn, mock_running):
+        runner = SyncRunner(self.cfg)
+        self.assertFalse(runner.push(force=False))
+        mock_conn.assert_not_called()
+
+    @patch("gc_chatsync.runner.are_all_dbs_accessible", return_value=True)
+    @patch("gc_chatsync.runner.was_update_installer_recently_triggered", return_value=False)
+    @patch("gc_chatsync.runner.is_antigravity_updater_running", side_effect=[True, False, False])
+    @patch("gc_chatsync.runner.is_antigravity_process_running", side_effect=[False, True, False])
+    def test_wait_for_app_exit_follows_updater_relaunch(
+        self, mock_app, mock_updater, mock_log_trigger, mock_dbs
+    ):
+        runner = SyncRunner(self.cfg)
+        runner._wait_for_app_exit(poll_interval=0.0, update_grace_seconds=0.05)
+        self.assertEqual(mock_app.call_count, 3)
+        self.assertEqual(mock_updater.call_count, 3)
+
+    @patch("gc_chatsync.runner.is_antigravity_process_running", return_value=False)
+    @patch("gc_chatsync.drive.DriveClient.test_connection", return_value=True)
+    def test_push_syncs_annotations_chapter_titles_and_filters_sidecar_projects(self, mock_conn, mock_running):
+        runner = SyncRunner(self.cfg)
+        (self.data_dir / "annotations").mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "annotations" / "chat1.pbtxt").write_text('title:"My Chat"', encoding="utf-8")
+        (self.data_dir / "chapter_titles").mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "chapter_titles" / "chat1.pb").write_bytes(b"title")
+
+        # Put one sidecar project and one real project in projects_dir
+        (self.projects_dir / "sidecar.json").write_text(
+            json.dumps({"id": "s1", "name": "swarm/swarm_board", "projectResources": {}, "sidecar": {"sidecarId": "swarm/swarm_board"}}),
+            encoding="utf-8",
+        )
+        (self.projects_dir / "real.json").write_text(
+            json.dumps({"id": "r1", "name": "real", "projectResources": {"resources": [{"folderUri": self.tmp_path.as_uri()}]}}),
+            encoding="utf-8",
+        )
+
+        uploaded_project_files = []
+
+        def capture_projects(staged_dir):
+            uploaded_project_files.extend(p.name for p in staged_dir.glob("*.json"))
+
+        with patch.object(runner.drive, "get_manifest", return_value=None), \
+             patch.object(runner.drive, "push_annotations") as mock_push_ann, \
+             patch.object(runner.drive, "push_chapter_titles") as mock_push_chap, \
+             patch.object(runner.drive, "push_projects", side_effect=capture_projects), \
+             patch.object(runner.drive, "push_brain"), \
+             patch.object(runner.drive, "push_conversations"), \
+             patch.object(runner.drive, "push_summaries"), \
+             patch.object(runner.drive, "put_manifest"):
+            self.assertTrue(runner.push(force=True))
+
+        mock_push_ann.assert_called_once()
+        mock_push_chap.assert_called_once()
+        self.assertEqual(uploaded_project_files, ["real.json"])
+
 
 if __name__ == "__main__":
     unittest.main()
